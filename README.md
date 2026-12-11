@@ -3,18 +3,45 @@
 
 Simple desktop time tracking tool that uses [kimai](https://www.kimai.org/de/).
 
-Packaged builds check for updates at startup. When a newer version is available,
-the footer links to Settings, where **Check for updates** and **Install and restart**
-show status and errors. Stop the timer before installing. Checks also work manually
-in development, but automatic checks only run in production builds.
+The app is a native desktop application built with [GPUI](https://github.com/zed-industries/zed)
+(Zed's immediate-mode GUI framework). The previous Tauri/webview architecture has
+been replaced: the Kimai API is reached from Rust directly, settings are
+persisted as a local JSON file, and finished-month totals are cached in a local
+SQLite database.
 
-The updater reads `latest.json` from the latest published GitHub release. The
-release workflow creates drafts: publish a completed release with its signed
-artifacts and manifest before clients can find it. The release version must be
-newer than the installed version. Installation and restart require a packaged app;
-the development server is not an update target.
+## Install and update
 
-It is assumed that the projects and activities do not change often.
+Download the package for your platform from [GitHub Releases](https://github.com/amazing-discoveries-eu/kimaier/releases).
+On macOS, move `Kimaier.app` to Applications or your own `~/Applications`. On Linux and Windows, extract the
+portable archive to a writable directory and keep `kimaier-portable` next to the executable.
+
+Install the first GPUI release manually when upgrading from a Tauri build. Kimaier
+reads the existing `kimaier.dat` settings and `timesheets.sqlite` history cache
+from the same platform-specific data directories. Set `KIMAIER_CONFIG` to use
+another settings file and store the cache alongside it.
+
+Packaged GPUI releases check for updates at startup. The app verifies the
+release manifest and platform payload with the existing release signing key
+before installing a newer version and restarting. The release workflow creates
+a draft after all packages are ready. Publish the draft to make the packages and
+`latest-gpui.json` available to the updater.
+
+## Develop
+
+Use a current stable Rust toolchain. On macOS, install Xcode and select it as
+the active developer directory. On Linux, install the platform build dependencies
+listed in the release workflow.
+
+```sh
+cargo run --locked
+cargo test --locked
+```
+
+## Track time
+
+Kimaier follows the system's light or dark appearance. The timer and navigation
+use [Font Awesome Free 6.2.1 icons](https://fontawesome.com/), licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 Choose a project and activity directly in the Control view before starting a timer.
 The compact dropdowns below the timer include the project's activities and
@@ -66,7 +93,7 @@ impossible without changing existing entries and writes nothing. Running entries
 also prevent an exact balance calculation.
 
 The script uses `project_id`, `activity_id` and the Kimai user's timezone.
-Like the current `Statistics.vue` implementation, this calculation does not
+Like the Statistics view, this calculation does not
 deduct holidays or absences; the legacy `state` setting is not used. Current
 weekly hours and work days apply to the entire historical period.
 
@@ -105,11 +132,3 @@ Test the script without accessing Kimai:
 ```sh
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
-
-![start](/docs/start.png) | ![pause](/docs/pause.png) | ![stats](/docs/stats.png) | ![settings](/docs/settings.png)
-
----
-
-Control icons are from [fontawesome](https://fontawesome.com) which are license under [creativecommons v4.0](https://creativecommons.org/licenses/by/4.0/)
-
-**When screen in dev mode is blank run it with: `WEBKIT_DISABLE_COMPOSITING_MODE=1 npm run tauri dev`

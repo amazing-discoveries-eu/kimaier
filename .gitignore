@@ -1,27 +1,28 @@
+# Rust / Cargo
+target/
+*.local
+
+# Build artifacts
+dist
+dist-ssr
+
 # Logs
 logs
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
 
-node_modules
-dist
-dist-ssr
-*.local
+# Python (scripts/fill_missing_times.py)
+__pycache__/
+*.pyc
 
-# Editor directories and files
-.vscode/*
-!.vscode/extensions.json
-.idea
+# OS / editor
 .DS_Store
+.idea
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
+
+# Local settings files
 timesheet*.json
-__pycache__/
-*.pyc
+timesheets.sqlite

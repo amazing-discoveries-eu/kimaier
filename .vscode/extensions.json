@@ -1,9 +1,5 @@
 {
   "recommendations": [
-    "esbenp.prettier-vscode",
-    "zhuzhuzhuzhuxia.demo",
-    "Vue.volar",
-    "tauri-apps.tauri-vscode",
     "rust-lang.rust-analyzer",
     "statiolake.vscode-rustfmt",
     "tamasfe.even-better-toml"
