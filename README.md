@@ -132,3 +132,9 @@ Test the script without accessing Kimai:
 ```sh
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
+
+## License
+
+Kimaier's original code is licensed under the [MIT License](LICENSE).
+The text input implementation adapts a GPUI example and retains its
+[Apache 2.0 license](LICENSE-APACHE).

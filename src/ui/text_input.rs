@@ -1,4 +1,5 @@
-// Adapted from GPUI examples/input.rs, copyright Zed Industries, Apache-2.0.
+// Copyright 2022 - 2025 Zed Industries, Inc.
+// Adapted from GPUI examples/input.rs. See LICENSE-APACHE.
 
 use std::ops::Range;
 
