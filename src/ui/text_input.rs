@@ -41,8 +41,7 @@ pub struct TextInput {
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
-    last_layout: Option<ShapedLine>,
-    last_bounds: Option<Bounds<Pixels>>,
+    last_text: Option<PaintedText>,
     is_selecting: bool,
 }
 
@@ -57,8 +56,7 @@ impl TextInput {
             selected_range: value.len()..value.len(),
             selection_reversed: false,
             marked_range: None,
-            last_layout: None,
-            last_bounds: None,
+            last_text: None,
             is_selecting: false,
         }
     }
@@ -238,17 +236,30 @@ impl TextInput {
             return 0;
         }
 
-        let (Some(bounds), Some(line)) = (self.last_bounds.as_ref(), self.last_layout.as_ref())
-        else {
-            return 0;
+        let Some(text) = self.painted_text() else {
+            return self.cursor_offset();
         };
-        if position.y < bounds.top() {
+        if position.y < text.bounds.top() {
             return 0;
         }
-        if position.y > bounds.bottom() {
+        if position.y > text.bounds.bottom() {
             return self.content.len();
         }
-        self.char_boundary(line.closest_index_for_x(position.x - bounds.left()))
+        self.hit_index(text, position.x - text.bounds.left())
+    }
+
+    fn painted_text(&self) -> Option<&PaintedText> {
+        self.last_text
+            .as_ref()
+            .filter(|text| text.content == self.content)
+    }
+
+    fn hit_index(&self, text: &PaintedText, x: Pixels) -> usize {
+        let index = text.line.closest_index_for_x(x);
+        text.mask.as_ref().map_or_else(
+            || self.char_boundary(index),
+            |mask| mask.byte_for_index(index),
+        )
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -330,6 +341,7 @@ impl EntityInputHandler for TextInput {
         let range = self.range_from_utf16(&range_utf16);
         actual_range.replace(self.range_to_utf16(&range));
         Some(if self.secret {
+            // The input-method protocol still uses UTF-16 offsets.
             "*".repeat(self.content[range].encode_utf16().count())
         } else {
             self.content[range].to_string()
@@ -452,20 +464,15 @@ impl EntityInputHandler for TextInput {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let last_layout = self.last_layout.as_ref()?;
-        if self.secret && last_layout.text.len() != self.content.len()
-            || !self.secret && last_layout.text != self.content
-        {
-            return None;
-        }
-        let range = self.range_from_utf16(&range_utf16);
+        let text = self.painted_text()?;
+        let range = display_range(text.mask.as_ref(), self.range_from_utf16(&range_utf16));
         Some(Bounds::from_corners(
             point(
-                bounds.left() + last_layout.x_for_index(range.start),
+                text.bounds.left() + text.line.x_for_index(range.start),
                 bounds.top(),
             ),
             point(
-                bounds.left() + last_layout.x_for_index(range.end),
+                text.bounds.left() + text.line.x_for_index(range.end),
                 bounds.bottom(),
             ),
         ))
@@ -489,17 +496,53 @@ impl EntityInputHandler for TextInput {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
-        let line_point = self.last_bounds?.localize(&point)?;
-        let last_layout = self.last_layout.as_ref()?;
-
-        if self.secret && last_layout.text.len() != self.content.len()
-            || !self.secret && last_layout.text != self.content
-        {
-            return None;
-        }
-        let utf8_index = self.char_boundary(last_layout.closest_index_for_x(line_point.x));
-        Some(self.offset_to_utf16(utf8_index))
+        let text = self.painted_text()?;
+        let local = text.bounds.localize(&point)?;
+        Some(self.offset_to_utf16(self.hit_index(text, local.x)))
     }
+}
+
+/// Each rendered asterisk corresponds to a grapheme in the original UTF-8 text.
+/// The final byte offset maps the cursor position after the last asterisk.
+struct MaskOffsets(Vec<usize>);
+
+impl MaskOffsets {
+    fn new(content: &str) -> Self {
+        Self(
+            content
+                .grapheme_indices(true)
+                .map(|(byte, _)| byte)
+                .chain(std::iter::once(content.len()))
+                .collect(),
+        )
+    }
+
+    fn index_for_byte(&self, byte: usize) -> usize {
+        self.0
+            .partition_point(|&start| start <= byte)
+            .saturating_sub(1)
+    }
+
+    fn byte_for_index(&self, index: usize) -> usize {
+        self.0[index.min(self.0.len() - 1)]
+    }
+}
+
+fn display_range(mask: Option<&MaskOffsets>, range: Range<usize>) -> Range<usize> {
+    let Some(mask) = mask else { return range };
+    let start = mask.index_for_byte(range.start);
+    if range.is_empty() {
+        return start..start;
+    }
+    let end = mask.0.partition_point(|&byte| byte < range.end);
+    start..end
+}
+
+struct PaintedText {
+    line: ShapedLine,
+    bounds: Bounds<Pixels>,
+    content: SharedString,
+    mask: Option<MaskOffsets>,
 }
 
 struct TextElement {
@@ -507,10 +550,9 @@ struct TextElement {
 }
 
 struct PrepaintState {
-    line: Option<ShapedLine>,
+    text: Option<PaintedText>,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
-    text_bounds: Bounds<Pixels>,
 }
 
 impl Element for TextElement {
@@ -549,17 +591,21 @@ impl Element for TextElement {
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
         let content = input.content.clone();
-        let selected_range = input.selected_range.clone();
+        let mask = input.secret.then(|| MaskOffsets::new(&content));
+        let selected_range = display_range(mask.as_ref(), input.selected_range.clone());
         let cursor = input.cursor_offset();
+        let cursor = mask
+            .as_ref()
+            .map_or(cursor, |mask| mask.index_for_byte(cursor));
         let style = window.text_style();
         let theme = Theme::from_window(window);
 
         let (display_text, text_color) = if content.is_empty() {
             (input.placeholder.clone(), theme.muted.into())
-        } else if input.secret {
-            ("*".repeat(content.len()).into(), style.color)
+        } else if let Some(mask) = &mask {
+            ("*".repeat(mask.0.len() - 1).into(), style.color)
         } else {
-            (content, style.color)
+            (content.clone(), style.color)
         };
 
         let run = TextRun {
@@ -570,7 +616,8 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = if let Some(marked_range) = input.marked_range.as_ref() {
+        let runs = if let Some(marked_range) = input.marked_range.clone() {
+            let marked_range = display_range(mask.as_ref(), marked_range);
             vec![
                 TextRun {
                     len: marked_range.start,
@@ -637,10 +684,14 @@ impl Element for TextElement {
             )
         };
         PrepaintState {
-            line: Some(line),
+            text: Some(PaintedText {
+                line,
+                bounds,
+                content,
+                mask,
+            }),
             cursor,
             selection,
-            text_bounds: bounds,
         }
     }
 
@@ -654,7 +705,10 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let bounds = prepaint.text_bounds;
+        let Some(text) = prepaint.text.take() else {
+            return;
+        };
+        let bounds = text.bounds;
         let focus_handle = self.input.read(cx).focus_handle.clone();
         window.handle_input(
             &focus_handle,
@@ -664,16 +718,16 @@ impl Element for TextElement {
         if let Some(selection) = prepaint.selection.take() {
             window.paint_quad(selection)
         }
-        let line = prepaint.line.take().unwrap();
-        line.paint(
+        if let Err(error) = text.line.paint(
             bounds.origin,
             window.line_height(),
             gpui::TextAlign::Left,
             None,
             window,
             cx,
-        )
-        .unwrap();
+        ) {
+            log::warn!("Could not draw text input: {error}");
+        }
 
         if focus_handle.is_focused(window)
             && let Some(cursor) = prepaint.cursor.take()
@@ -682,8 +736,7 @@ impl Element for TextElement {
         }
 
         self.input.update(cx, |input, _cx| {
-            input.last_layout = Some(line);
-            input.last_bounds = Some(bounds);
+            input.last_text = Some(text);
         });
     }
 }
@@ -743,5 +796,27 @@ impl Render for TextInput {
 impl Focusable for TextInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mask_maps_unicode_graphemes_to_caret_and_selection_positions() {
+        let value = "éx👩‍💻e\u{301}";
+        let emoji_start = "éx".len();
+        let emoji_end = "éx👩‍💻".len();
+        let mask = MaskOffsets::new(value);
+
+        assert_eq!(mask.0, [0, "é".len(), emoji_start, emoji_end, value.len()]);
+        assert_eq!(mask.index_for_byte(emoji_end), 3);
+        assert_eq!(mask.byte_for_index(3), emoji_end);
+        assert_eq!(mask.byte_for_index(9), value.len());
+        assert_eq!(display_range(Some(&mask), emoji_start..emoji_end), 2..3);
+        let inside_emoji = emoji_start + "👩".len();
+        assert_eq!(display_range(Some(&mask), inside_emoji..emoji_end), 2..3);
+        assert_eq!(display_range(Some(&mask), inside_emoji..inside_emoji), 2..2);
     }
 }

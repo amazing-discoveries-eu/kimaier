@@ -3,7 +3,7 @@ use std::time::Instant;
 use chrono::Local;
 use gpui::{Context, Div, Pixels, div, prelude::*, px, rgb};
 
-use super::{KimaierView, message};
+use super::{KimaierView, Page, message};
 use crate::{
     data::{
         duration,
@@ -89,6 +89,25 @@ impl KimaierView {
     }
 
     pub(super) fn render_control(&self, theme: Theme, width: Pixels, cx: &Context<Self>) -> Div {
+        if !self.config.is_configured() {
+            return div()
+                .w(width)
+                .mx_auto()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(10.))
+                .child(message(
+                    theme,
+                    "Connect to Kimai to start tracking time.",
+                    false,
+                ))
+                .child(theme.button(
+                    "Open Settings",
+                    true,
+                    cx.listener(|view, _, _, cx| view.go_to(Page::Settings, cx)),
+                ));
+        }
         let running = self.running.as_ref().is_some_and(|list| !list.is_empty());
         let seconds = self.running.as_ref().map_or(0, |list| {
             let now = Local::now();

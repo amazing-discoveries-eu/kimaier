@@ -478,12 +478,17 @@ mod tests {
             api_url: "https://example.com".into(),
             api_token: "t".into(),
         };
-        let dir = std::env::temp_dir().join("kimaier-hist-bad.sqlite");
-        std::fs::remove_file(&dir).ok();
+        let dir = tempfile::tempdir().unwrap();
         assert!(
-            get_historical_seconds(&conn, &user, &dir, chrono::Local::now().date_naive(), false)
-                .is_err()
+            get_historical_seconds(
+                &conn,
+                &user,
+                dir.path(),
+                chrono::Local::now().date_naive(),
+                false
+            )
+            .is_err()
         );
-        std::fs::remove_file(&dir).ok();
+        assert!(!dir.path().join("timesheets.sqlite").exists());
     }
 }

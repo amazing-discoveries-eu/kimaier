@@ -193,14 +193,8 @@ mod tests {
 
     #[test]
     fn round_trips_preserving_the_user_wrapper() {
-        let path = std::env::temp_dir().join(format!(
-            "kimaier-config-test-{}-{}.dat",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-        ));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kimaier.dat");
         {
             let config = sample();
             save(&path, &config).unwrap();
@@ -218,15 +212,12 @@ mod tests {
         }
         let reloaded = load(&path).unwrap();
         assert_eq!(reloaded.user, sample().user);
-        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn missing_file_yields_default_unconfigured() {
-        let path = std::env::temp_dir().join("kimaier-config-does-not-exist.dat");
-        if path.exists() {
-            std::fs::remove_file(&path).unwrap();
-        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing.dat");
         let config = load(&path).unwrap();
         assert!(!config.is_configured());
         assert!(config.user.api_token.is_empty());
@@ -234,28 +225,21 @@ mod tests {
 
     #[test]
     fn legacy_api_pass_falls_back_to_api_token() {
-        let path = std::env::temp_dir().join(format!(
-            "kimaier-config-legacy-{}-{}.dat",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-        ));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kimaier.dat");
         let legacy =
             r#"{ "user": { "api_url": "https://x", "api_pass": "old-token", "work_days": [] } }"#;
         std::fs::write(&path, legacy).unwrap();
         let config = load(&path).unwrap();
         assert_eq!(config.user.api_token, "old-token");
         assert!(config.is_configured());
-        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn malformed_file_is_an_error() {
-        let path = std::env::temp_dir().join("kimaier-config-bad.dat");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kimaier.dat");
         std::fs::write(&path, b"not json").unwrap();
         assert!(load(&path).is_err());
-        std::fs::remove_file(path).unwrap();
     }
 }
