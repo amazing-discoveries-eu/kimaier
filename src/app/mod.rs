@@ -4,6 +4,8 @@ mod startup;
 mod statistics_page;
 mod timer;
 mod updates;
+#[cfg(target_os = "linux")]
+mod window_frame;
 
 pub(crate) use startup::run;
 
@@ -283,11 +285,10 @@ impl Render for KimaierView {
             ),
             Page::Statistics => ("statistics", self.render_statistics(theme, cx)),
         };
-        div()
+        let content = div()
             .flex()
             .flex_col()
             .size_full()
-            .bg(theme.background)
             .text_color(theme.text)
             .text_size(px(16.))
             .line_height(px(24.))
@@ -337,6 +338,10 @@ impl Render for KimaierView {
             )
             .when(self.page != Page::Settings, |root| {
                 root.child(self.render_footer(cx))
-            })
+            });
+        #[cfg(target_os = "linux")]
+        return window_frame::render(window, theme, content);
+        #[cfg(not(target_os = "linux"))]
+        content.bg(theme.background)
     }
 }

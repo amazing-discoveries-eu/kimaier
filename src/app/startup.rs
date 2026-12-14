@@ -54,7 +54,7 @@ pub(crate) fn run() {
             disabled: false,
             items: vec![MenuItem::action("Quit Kimaier", Quit)],
         }]);
-        let bounds = Bounds::centered(None, size(px(212.), px(370.)), cx);
+        let bounds = Bounds::centered(None, size(px(212.), px(400.)), cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
