@@ -171,7 +171,6 @@ fn button(id: &'static str, label: &'static str, theme: Theme) -> gpui::Stateful
         .justify_center()
         .rounded_full()
         .bg(theme.button)
-        .hover(move |style| style.bg(theme.border))
         .cursor_pointer()
         .child(label)
 }

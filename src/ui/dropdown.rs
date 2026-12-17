@@ -150,7 +150,6 @@ impl Render for Dropdown {
                             .text_size(px(12.))
                             .line_height(px(16.))
                             .when(index == self.focused_index, |row| row.bg(highlight))
-                            .hover(move |style| style.bg(highlight))
                     })),
             )
             .child(self.scrollbar.overlay(theme))

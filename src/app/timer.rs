@@ -36,9 +36,16 @@ impl KimaierView {
     }
 
     fn update_timer(&mut self, change: Option<TimerChange>, cx: &mut Context<Self>) {
-        if self.updating || self.control_task.is_some() || !self.config.is_configured() {
+        if self.updating || self.timer_changing || !self.config.is_configured() {
             return;
         }
+
+        if change.is_none() && self.control_task.is_some() {
+            return;
+        }
+        // A user action supersedes a pending read-only status check.
+        self.control_task = None;
+        self.timer_changing = change.is_some();
 
         let connection = Connection::from(&self.config.user);
         self.close_dropdown(cx);
@@ -72,6 +79,7 @@ impl KimaierView {
             let (result, known_running, change_error) = worker.await;
             let _ = entity.update(cx, |view, cx| {
                 view.control_task = None;
+                view.timer_changing = false;
                 view.last_status = Some(Instant::now());
                 let (running, status_error) = match result {
                     Ok(running) => (Some(running), None),
@@ -118,8 +126,8 @@ impl KimaierView {
         } else {
             (Icon::Play, "Start timer", rgb(0x008000))
         };
-        let enabled = self.control_task.is_none()
-            && (running || self.running.is_some() && self.valid_selection(cx));
+        let enabled =
+            !self.timer_changing && (running || self.running.is_some() && self.valid_selection(cx));
         let timer = clickable(
             div()
                 .id("timer-button")

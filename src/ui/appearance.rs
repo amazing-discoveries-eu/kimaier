@@ -124,7 +124,6 @@ pub fn clickable(
             .tab_index(0)
             .focus_visible(|style| style.border_1().border_color(rgb(0x646cff)))
             .cursor_pointer()
-            .hover(|style| style.opacity(0.8))
             .on_click(listener)
     } else {
         element.opacity(0.55)
