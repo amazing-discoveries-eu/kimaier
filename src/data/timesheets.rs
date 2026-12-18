@@ -109,8 +109,21 @@ pub struct Activity {
 
 /// The identified Kimai user (from `GET users/me`).
 #[derive(Debug, Clone, Deserialize)]
-struct KimaiUser {
-    id: i64,
+pub struct KimaiUser {
+    pub id: i64,
+    pub timezone: Option<String>,
+    #[serde(default)]
+    pub preferences: Vec<Preference>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Preference {
+    pub name: String,
+    pub value: serde_json::Value,
+}
+
+pub fn get_user(conn: &Connection) -> Result<KimaiUser, String> {
+    conn.get_json("users/me")
 }
 
 /// Everything needed to talk to a Kimai backend.
@@ -127,12 +140,6 @@ impl From<&User> for Connection {
             api_token: user.api_token.clone(),
         }
     }
-}
-
-/// The calculation start date: `count_from` when set, otherwise `work_start`.
-/// Mirrors `calculationStart()` in the former `timesheets.ts`.
-pub fn calculation_start(user: &User) -> String {
-    user.calculation_start()
 }
 
 impl Connection {
@@ -319,29 +326,29 @@ pub fn get_activities(conn: &Connection, begin: &str, end: &str) -> Result<Vec<T
 /// live elsewhere.
 pub fn get_historical_seconds(
     conn: &Connection,
-    user: &User,
+    user_id: i64,
     cache_dir: &std::path::Path,
     as_of: NaiveDate,
     rebuild: bool,
+    start_date: NaiveDate,
+    end: Option<NaiveDate>,
 ) -> Result<i64, String> {
-    let start_date = calculation_start(user);
-    let start = match NaiveDate::parse_from_str(&start_date, "%Y-%m-%d") {
-        Ok(date) => date
-            .and_hms_opt(0, 0, 0)
-            .ok_or_else(|| "Please configure a valid calculation start date.".to_string())?,
-        Err(_) => return Err("Please configure a valid calculation start date.".into()),
-    };
-    let first_of_month = as_of
-        .with_day(1)
-        .and_then(|date| date.and_hms_opt(0, 0, 0))
-        .ok_or("Invalid history boundary.")?;
-
+    let start = start_date.and_hms_opt(0, 0, 0).unwrap();
+    let boundary = as_of.with_day(1).unwrap();
+    let boundary = end
+        .and_then(|day| day.succ_opt())
+        .map_or(boundary, |day| day.min(boundary));
+    let first_of_month = boundary.and_hms_opt(0, 0, 0).unwrap();
     if start >= first_of_month {
         return Ok(0);
     }
-
-    let kimai_user: KimaiUser = conn.get_json("users/me")?;
-    let scope = serde_json::json!([conn.api_base(), kimai_user.id, start_date]).to_string();
+    let scope = serde_json::json!([
+        conn.api_base(),
+        user_id,
+        start_date.to_string(),
+        end.map(|day| day.to_string())
+    ])
+    .to_string();
 
     let connection = timesheet_cache::open(cache_dir)?;
     let cached: Option<CachedHistory> = if rebuild {
@@ -401,44 +408,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn calculation_start_prefers_count_from_then_work_start() {
-        let user = User {
-            count_from: Some("2025-03-01".into()),
-            work_start: "2024-01-01".into(),
-            ..Default::default()
-        };
-        assert_eq!(calculation_start(&user), "2025-03-01");
-
-        let user = User {
-            count_from: None,
-            work_start: "2024-01-01".into(),
-            ..Default::default()
-        };
-        assert_eq!(calculation_start(&user), "2024-01-01");
-
-        let user = User {
-            count_from: Some("".into()),
-            work_start: "2024-01-01".into(),
-            ..Default::default()
-        };
-        assert_eq!(calculation_start(&user), "2024-01-01");
-    }
-
-    #[test]
-    fn history_uses_the_caller_date_even_if_the_current_month_has_changed() {
-        let as_of = NaiveDate::from_ymd_opt(2024, 12, 31).unwrap();
-        let user = User {
-            work_start: "2024-12-01".into(),
-            ..Default::default()
-        };
+    fn history_excludes_a_contract_starting_in_the_current_month() {
+        let start = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let as_of = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
         let conn = Connection {
             api_url: String::new(),
             api_token: String::new(),
         };
         let dir = tempfile::tempdir().unwrap();
-        // On this date December is still live. The history path must return before using the URL.
         assert_eq!(
-            get_historical_seconds(&conn, &user, dir.path(), as_of, false).unwrap(),
+            get_historical_seconds(&conn, 5, dir.path(), as_of, false, start, None).unwrap(),
             0
         );
         assert!(!dir.path().join("timesheets.sqlite").exists());
@@ -465,30 +444,5 @@ mod tests {
                 .duration,
             0
         );
-    }
-
-    #[test]
-    fn invalid_calculation_start_is_an_error() {
-        let user = User {
-            count_from: None,
-            work_start: "not-a-date".into(),
-            ..Default::default()
-        };
-        let conn = Connection {
-            api_url: "https://example.com".into(),
-            api_token: "t".into(),
-        };
-        let dir = tempfile::tempdir().unwrap();
-        assert!(
-            get_historical_seconds(
-                &conn,
-                &user,
-                dir.path(),
-                chrono::Local::now().date_naive(),
-                false
-            )
-            .is_err()
-        );
-        assert!(!dir.path().join("timesheets.sqlite").exists());
     }
 }

@@ -14,8 +14,7 @@
 //!     "week_hours": 37.5,
 //!     "work_days": ["Mo", "Tu", "We", "Th", "Fr"],
 //!     "project_id": 1,
-//!     "activity_id": 2,
-//!     "count_from": "YYYY-MM-DD"
+//!     "activity_id": 2
 //!   }
 //! }
 //! ```
@@ -55,10 +54,6 @@ pub struct User {
     /// Selected activity id.
     #[serde(default)]
     pub activity_id: i64,
-    /// Optional override of the calculation start date. When absent, the
-    /// calculation start falls back to `work_start`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub count_from: Option<String>,
     /// Display name of the selected project (UI only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
@@ -74,17 +69,6 @@ fn null_as_default<'de, T: Default + Deserialize<'de>, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<T, D::Error> {
     Option::<T>::deserialize(deserializer).map(Option::unwrap_or_default)
-}
-
-impl User {
-    /// The calculation start date: `count_from` when set, otherwise `work_start`.
-    /// Mirrors `calculationStart()` in the former `timesheets.ts`.
-    pub fn calculation_start(&self) -> String {
-        self.count_from
-            .clone()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| self.work_start.clone())
-    }
 }
 
 /// The top-level `kimaier.dat` document.
@@ -183,7 +167,6 @@ mod tests {
                 ],
                 project_id: 1,
                 activity_id: 2,
-                count_from: None,
                 project: Some("Acme".into()),
                 activity: Some("Development".into()),
                 state: None,

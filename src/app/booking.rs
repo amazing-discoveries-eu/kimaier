@@ -37,16 +37,28 @@ impl KimaierView {
         let connection = self.connection(cx);
         self.options_error = None;
         self.close_dropdown(cx);
+        let settings_user = self.form.as_ref().map(|_| self.config.user.clone());
         let worker = cx.background_executor().spawn(async move {
             let result = load_options(&connection);
-            (connection, result)
+            let schedule = settings_user.map(|user| {
+                crate::data::timesheets::get_user(&connection).map(|profile| {
+                    crate::data::statistics::WorkSchedule::from_profile(&profile, &user)
+                })
+            });
+            (connection, result, schedule)
         });
         self.options_task = Some(cx.spawn(async move |entity, cx| {
-            let (connection, result) = worker.await;
+            let (connection, result, schedule) = worker.await;
             let _ = entity.update(cx, |view, cx| {
                 view.options_task = None;
                 let key = selection::connection_key(&connection);
                 if key == selection::connection_key(&view.connection(cx)) {
+                    if let (Some(form), Some(schedule)) = (&mut view.form, schedule) {
+                        match schedule {
+                            Ok(schedule) => form.schedule = Some(schedule),
+                            Err(error) => view.settings_message = Some(error),
+                        }
+                    }
                     match result {
                         Ok((projects, activities)) => {
                             view.loaded_connection_key = key;

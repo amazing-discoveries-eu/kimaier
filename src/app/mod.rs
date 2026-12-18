@@ -163,7 +163,7 @@ impl KimaierView {
                         && self
                             .statistics
                             .as_ref()
-                            .is_some_and(|stats| stats.date != Local::now().date_naive())) =>
+                            .is_some_and(|stats| !stats.is_current_day(Local::now()))) =>
             {
                 self.refresh_statistics(cx);
             }
@@ -190,7 +190,8 @@ impl KimaierView {
         self.history_message = None;
         let connection = self.connection(cx);
         if self.config.is_configured()
-            && self.loaded_connection_key != selection::connection_key(&connection)
+            && (page == Page::Settings
+                || self.loaded_connection_key != selection::connection_key(&connection))
         {
             self.load_choices(cx);
         }

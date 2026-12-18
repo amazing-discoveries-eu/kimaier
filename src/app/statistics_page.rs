@@ -47,23 +47,31 @@ impl KimaierView {
                     cx.listener(|view, _, _, cx| view.refresh_statistics(cx)),
                 ));
         } else if let Some(stats) = &self.statistics {
-            content = content.children(stats.rows(Local::now()).map(|(label, value)| {
-                div()
-                    .flex()
-                    .line_height(px(24.))
-                    .child(
-                        div()
-                            .w(px(80.))
-                            .flex_shrink_0()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child(format!("{label}:")),
-                    )
-                    .child(if let Some(hours) = value.strip_suffix(" h") {
-                        hours.trim_end_matches('0').trim_end_matches('.').to_owned()
-                    } else {
-                        value
-                    })
-            }));
+            content = content
+                .children(stats.rows(Local::now()).into_iter().map(|(label, value)| {
+                    div()
+                        .flex()
+                        .line_height(px(24.))
+                        .child(
+                            div()
+                                .w(px(80.))
+                                .flex_shrink_0()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .child(format!("{label}:")),
+                        )
+                        .child(if let Some(hours) = value.strip_suffix(" h") {
+                            hours.trim_end_matches('0').trim_end_matches('.').to_owned()
+                        } else {
+                            value
+                        })
+                }))
+                .when(!stats.has_balance(), |content| {
+                    content.child(message(
+                        theme,
+                        "Complete the missing work schedule in Settings.",
+                        false,
+                    ))
+                });
         } else {
             content = content.child(message(theme, "Loading statistics…", false));
         }

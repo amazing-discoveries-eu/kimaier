@@ -1,4 +1,3 @@
-use chrono::{Local, NaiveDate};
 use gpui::{App, Context, Div, Entity, Pixels, Subscription, div, prelude::*, px, rgba};
 
 use super::{KimaierView, Page, booking::project_name, message};
@@ -6,7 +5,8 @@ use crate::{
     data::{
         cache_dir, config_path, selection,
         settings::{self, Config, User},
-        timesheets::{Connection, get_historical_seconds},
+        statistics::{REGIONS, WorkSchedule, rebuild_history},
+        timesheets::Connection,
     },
     ui::{
         appearance::{Theme, control_shadow},
@@ -21,7 +21,8 @@ pub(super) struct SettingsForm {
     token: Entity<TextInput>,
     hours: Entity<TextInput>,
     start: Entity<TextInput>,
-    count_from: Entity<TextInput>,
+    region: Entity<TextInput>,
+    pub(super) schedule: Option<WorkSchedule>,
     days: Vec<String>,
     _connection_observers: [Subscription; 2],
 }
@@ -35,6 +36,9 @@ impl SettingsForm {
                 if view.loaded_connection_key != selection::connection_key(&view.connection(cx)) {
                     view.close_dropdown(cx);
                     view.options_error = None;
+                    if let Some(form) = &mut view.form {
+                        form.schedule = None;
+                    }
                 }
                 cx.notify();
             })
@@ -54,15 +58,10 @@ impl SettingsForm {
             start: cx.new(|cx| {
                 TextInput::new(&user.work_start, "Work start", false, cx).date_placeholder()
             }),
-            count_from: cx.new(|cx| {
-                TextInput::new(
-                    user.count_from.as_deref().unwrap_or(""),
-                    "Count from",
-                    false,
-                    cx,
-                )
-                .date_placeholder()
+            region: cx.new(|cx| {
+                TextInput::new(user.state.as_deref().unwrap_or(""), "NATIONAL", false, cx)
             }),
+            schedule: None,
             days: user.work_days.clone(),
             _connection_observers: observers,
         }
@@ -109,21 +108,12 @@ impl SettingsForm {
             .filter(|day| self.days.iter().any(|selected| selected == day))
             .map(str::to_owned)
             .collect();
-        if !hours.is_finite() || hours <= 0. || hours > 24. * days.len() as f64 {
-            return Err("Select work days and enter valid weekly hours.".into());
+        let region = self.region.read(cx).value().trim().to_ascii_uppercase();
+        if !region.is_empty() && !REGIONS.contains(&region.as_str()) {
+            return Err("Enter a German state code, NATIONAL or NONE.".into());
         }
-        let date = |value: &str| {
-            NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d")
-                .map(|date| date.format("%Y-%m-%d").to_string())
-        };
-        user.work_start = date(self.start.read(cx).value())
-            .map_err(|_| "Enter a work start date as YYYY-MM-DD.")?;
-        let count_from = self.count_from.read(cx).value().trim();
-        user.count_from = if count_from.is_empty() {
-            None
-        } else {
-            Some(date(count_from).map_err(|_| "Enter a count-from date as YYYY-MM-DD.")?)
-        };
+        user.state = (!region.is_empty()).then_some(region);
+        user.work_start = self.start.read(cx).value().trim().to_owned();
         user.api_url = connection.api_url;
         user.api_token = connection.api_token;
         user.week_hours = hours;
@@ -146,10 +136,9 @@ impl KimaierView {
                 return;
             }
         };
-        let as_of = Local::now().date_naive();
-        let worker = cx.background_executor().spawn(async move {
-            get_historical_seconds(&Connection::from(&user), &user, &cache_dir()?, as_of, true)
-        });
+        let worker = cx
+            .background_executor()
+            .spawn(async move { rebuild_history(&user, &cache_dir()?) });
         self.history_message = None;
         self.history_task = Some(cx.spawn(async move |entity, cx| {
             let result = worker.await;
@@ -236,9 +225,19 @@ impl KimaierView {
                 self.options_task.is_none(),
                 cx.listener(|view, _, _, cx| view.load_choices(cx)),
             ))
-            .child(form.hours.clone())
-            .child(field("Work start", &form.start))
-            .child(field("Count from (optional)", &form.count_from));
+            .child(field("Public holidays (state code)", &form.region))
+            .when(
+                form.schedule
+                    .as_ref()
+                    .is_some_and(|schedule| schedule.needs_hours),
+                |fields| fields.child(form.hours.clone()),
+            )
+            .when(
+                form.schedule
+                    .as_ref()
+                    .is_some_and(|schedule| schedule.needs_start),
+                |fields| fields.child(field("Work start", &form.start)),
+            );
 
         let days = div()
             .flex()
@@ -275,7 +274,12 @@ impl KimaierView {
             .items_center()
             .gap(px(8.))
             .child(fields)
-            .child(days)
+            .when(
+                form.schedule
+                    .as_ref()
+                    .is_some_and(|schedule| schedule.needs_days),
+                |content| content.child(days),
+            )
             .child(
                 div()
                     .flex()
