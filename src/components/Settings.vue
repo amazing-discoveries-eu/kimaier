@@ -4,7 +4,7 @@ import { getVersion } from '@tauri-apps/api/app'
 
 import { storeToRefs } from 'pinia'
 import { useMainStore } from '../stores/main'
-import { getHistoricalSeconds } from '../services/timesheets'
+import { getEmploymentStatistics, getHistoricalSeconds, getWorkSchedule, holidayRegions, scheduleDays } from '../services/timesheets'
 import { useBookingSelection } from '../composables/useBookingSelection'
 
 const { authHeader, currentPage, page, user } = storeToRefs(useMainStore())
@@ -20,11 +20,31 @@ const saveMsg = ref('')
 const rebuildingCache = ref(false)
 const cacheMessage = ref('')
 
+const schedule = ref<Awaited<ReturnType<typeof getWorkSchedule>> | null>(null)
+const scheduleError = ref('')
+let scheduleRequest = 0
+
+async function loadWorkSchedule() {
+    const request = ++scheduleRequest
+    schedule.value = null
+    scheduleError.value = ''
+    if (!user.value.api_url || !user.value.api_token) return
+    try {
+        const profile = await getWorkSchedule({ ...user.value })
+        if (request === scheduleRequest) schedule.value = profile
+    } catch (error) {
+        if (request === scheduleRequest) scheduleError.value = String(error)
+    }
+}
+
 async function rebuildHistory() {
     rebuildingCache.value = true
     cacheMessage.value = ''
     try {
-        await getHistoricalSeconds({ ...user.value }, undefined, true)
+        const connection = { ...user.value }
+        const contract = await getEmploymentStatistics(connection)
+        if (!contract) throw new Error('Complete the missing work schedule in Settings.')
+        await getHistoricalSeconds(connection, undefined, true, contract)
         cacheMessage.value = 'History updated successfully.'
     } catch (error) {
         cacheMessage.value = error instanceof Error ? error.message : String(error)
@@ -32,16 +52,6 @@ async function rebuildHistory() {
         rebuildingCache.value = false
     }
 }
-
-const days = ref([
-    { name: 'Mo', active: false },
-    { name: 'Tu', active: false },
-    { name: 'We', active: false },
-    { name: 'Th', active: false },
-    { name: 'Fr', active: false },
-    { name: 'Sa', active: false },
-    { name: 'Su', active: false },
-])
 
 async function saveSettings() {
     user.value.api_url = user.value.api_url.replace(/\/+$/, '')
@@ -68,37 +78,19 @@ async function saveSettings() {
     }, 1000)
 }
 
-function activateDay(day: any) {
-    day.active = !day.active
-
-    if (day.active && !user.value.work_days.includes(day.name)) {
-        user.value.work_days.push(day.name)
-    } else if (!day.active && user.value.work_days.includes(day.name)) {
-        const index = user.value.work_days.indexOf(day.name)
-
-        user.value.work_days.splice(index, 1)
-    }
-}
-
 onMounted(async () => {
     if (user.value.api_url && user.value.api_token) loadOptions()
+    void loadWorkSchedule()
     appVersion.value = await getVersion()
 
-    for (const dayName of user.value.work_days) {
-        for (const day of days.value) {
-            if (dayName === day.name) {
-                day.active = true
-            }
-        }
-    }
 })
 </script>
 <template>
     <div class="container">
         <div class="card">
             <form @submit.prevent="saveSettings()" @reset="currentPage = page.Control">
-                <input v-model="user.api_token" type="password" placeholder="API Token" required />
-                <input v-model="user.api_url" placeholder="API URL" required />
+                <input v-model="user.api_token" type="password" placeholder="API Token" required @change="loadWorkSchedule" />
+                <input v-model="user.api_url" placeholder="API URL" required @change="loadWorkSchedule" />
                 <label for="default-project">Default project</label>
                 <select id="default-project" v-model="selectedProjectId" :disabled="loadingOptions || rebuildingCache" required @change="changeProject">
                     <option :value="0" disabled>Select project</option>
@@ -117,24 +109,30 @@ onMounted(async () => {
                     {{ loadingOptions ? 'Loading…' : 'Load choices' }}
                 </button>
                 <p v-if="optionsError" role="alert">{{ optionsError }}</p>
-                <input v-model="user.week_hours" placeholder="Hours per Week" type="number" tep="0.1" required />
-                <label for="work-start">Work start</label>
-                <input id="work-start" v-model="user.work_start" type="date" required />
-                <label for="count-from">Count from (optional)</label>
-                <input id="count-from" v-model="user.count_from" type="date" />
 
-                <div class="day-group">
-                    <button
-                        v-for="day in days"
-                        type="button"
-                        key="day.name"
-                        class="day-btn"
-                        :class="day.active ? 'btn-active' : ''"
-                        @click="activateDay(day)"
-                    >
-                        {{ day.name }}
-                    </button>
-                </div>
+                <label for="holiday-region">Public holidays</label>
+                <select id="holiday-region" v-model="user.state">
+                    <option value="" hidden>Germany (nationwide)</option>
+                    <option v-for="(label, code) in holidayRegions" :key="code" :value="code">{{ label }}</option>
+                    <option value="NONE">Do not deduct holidays</option>
+                </select>
+
+                <p v-if="scheduleError" role="alert">{{ scheduleError }}</p>
+                <template v-if="schedule?.needsStart">
+                    <label for="work-start">Work start</label>
+                    <input id="work-start" v-model="user.work_start" type="date" />
+                </template>
+                <template v-if="schedule?.needsHours">
+                    <label for="week-hours">Hours per week</label>
+                    <input id="week-hours" v-model.number="user.week_hours" type="number" min="0" max="168" step="any" />
+                </template>
+                <fieldset v-if="schedule?.needsDays" class="workdays">
+                    <legend>Workdays</legend>
+                    <label v-for="day in [...scheduleDays.slice(1), scheduleDays[0]]" :key="day">
+                        <input v-model="user.work_days" type="checkbox" :value="day" />
+                        {{ day }}
+                    </label>
+                </fieldset>
 
                 <div class="btn-group">
                     <button type="reset" :disabled="rebuildingCache">Cancel</button>
@@ -144,7 +142,7 @@ onMounted(async () => {
 
             <button
                 class="rebuild-cache"
-                :disabled="rebuildingCache || !user.api_url || !user.api_token || !user.work_start"
+                :disabled="rebuildingCache || !user.api_url || !user.api_token"
                 @click="rebuildHistory"
             >{{ rebuildingCache ? 'Updating history…' : 'Reload history' }}</button>
             <p>Reload past months after editing or deleting older timesheets in Kimai.</p>
@@ -201,28 +199,21 @@ input::-webkit-inner-spin-button {
     margin: 0;
 }
 
-.day-group > button {
+.workdays {
+    margin-top: 0.5em;
     font-size: 12px;
-    margin: 0.7em 0 0 0;
-    padding: 1px;
-    line-height: 27px;
-    width: 25px;
-    height: 25px;
-    border-radius: 0;
 }
 
-.btn-active {
-    background-color: rgba(137, 43, 226, 0.521);
+.workdays label {
+    display: inline-block;
+    margin: 0.25em;
 }
 
-.day-group > .day-btn:first-child {
-    border-top-left-radius: 4px;
-    border-bottom-left-radius: 4px;
-}
-
-.day-group > .day-btn:last-child {
-    border-top-right-radius: 4px;
-    border-bottom-right-radius: 4px;
+.workdays input {
+    display: inline;
+    width: auto;
+    height: auto;
+    margin: 0;
 }
 
 select {

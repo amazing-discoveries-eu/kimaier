@@ -17,9 +17,8 @@ onMounted(async () => {
     if (
         !user.value ||
         user.value.activity_id === 0 ||
-        !user.value.week_hours ||
-        user.value.week_hours === 0 ||
-        user.value.work_days.length === 0
+        !user.value.api_url ||
+        !user.value.api_token
     ) {
         currentPage.value = page.value.Settings
     } else {

@@ -1,7 +1,7 @@
 {
     "name": "kimaier",
     "private": true,
-    "version": "0.14.3",
+    "version": "0.14.4",
     "type": "module",
     "scripts": {
         "dev": "vite",
@@ -11,20 +11,20 @@
         "tauri": "tauri"
     },
     "dependencies": {
-        "@tauri-apps/api": "^2.12.4",
+        "@tauri-apps/api": "^2.13.0",
         "@tauri-apps/plugin-shell": "^2.6.0",
         "@tauri-apps/plugin-store": "^2.5.1",
         "@tauri-apps/plugin-updater": "^2.14.1",
         "dayjs": "^1.11.23",
-        "pinia": "^4.1.0",
-        "vue": "^3.5.45"
+        "pinia": "^4.1.1",
+        "vue": "^3.5.47"
     },
     "devDependencies": {
-        "@tauri-apps/cli": "^2.12.4",
-        "@types/node": "^26.6.6",
-        "@vitejs/plugin-vue": "^6.0.10",
+        "@tauri-apps/cli": "^2.13.1",
+        "@types/node": "^26.6.12",
+        "@vitejs/plugin-vue": "^6.1.1",
         "typescript": "6.0.3",
-        "vite": "=8.3.8",
-        "vue-tsc": "^3.3.14"
+        "vite": "=8.4.4",
+        "vue-tsc": "^3.4.3"
     }
 }

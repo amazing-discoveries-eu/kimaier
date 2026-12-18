@@ -23,15 +23,13 @@ saved defaults when the view is reopened. Save default project and activity
 selections using the dropdowns in Settings. Both Control dropdowns are disabled
 while a timer is running.
 
-Overtime is calculated from the optional **Count from** date in Settings. When
-empty, the configured **Work start** date is used, including previous years.
-The total duration of completed months is cached locally in `timesheets.sqlite` in
-the application's local data directory, separately for each Kimai server, user and
-calculation start date. Newly completed months are added automatically; the current month
-is fetched directly from Kimai. After correcting or deleting older entries, use
-**Reload history** in Settings to rebuild the cached total. A failed reload keeps
-the previous cache intact. Target hours use the currently configured weekly hours
-and work days throughout the period.
+Statistics uses the current daily or weekly contract settings from the Kimai
+user profile. Settings offers local fields for missing work start, weekly hours
+and workdays. Public holidays come from feiertage-api.de for the selected German
+state or nationwide by default. Local holidays and historical schedule changes
+are outside this calculation. Without a complete schedule, Statistics shows
+recorded time only.
+Use **Reload history** after correcting older bookings.
 
 ## Fill missing historical times
 

@@ -13,12 +13,16 @@ const now = dayjs('2026-11-02T12:00:00')
 const entry = (id, duration = 3600) => ({ id, duration, begin: '2026-10-05T09:00:00+0200', end: '2026-10-05T10:00:00+0200' })
 const json = (body, headers = {}, status = 200) => new Response(JSON.stringify(body), { headers, status })
 
-function setup(responses, cache = new Map(), userId = 5) {
+function setup(responses, cache = new Map(), userId = 5, preferences = []) {
     const calls = []
     let writes = 0
     const fetch = async (url, options) => {
-        assert.equal(options.headers.Authorization, 'Bearer secret')
-        if (url.endsWith('/users/me')) return json({ id: userId })
+        if (url.startsWith('https://feiertage-api.de/')) {
+            assert.equal(options.headers, undefined)
+        } else {
+            assert.equal(options.headers.Authorization, 'Bearer secret')
+        }
+        if (url.endsWith('/users/me')) return json({ id: userId, preferences })
         calls.push(new URL(url))
         assert.ok(responses.length, `Unexpected request: ${url}`)
         return responses.shift()
@@ -29,7 +33,7 @@ function setup(responses, cache = new Map(), userId = 5) {
         cache.set(args.scope, args.history)
         writes++
     }
-    const service = new Function('dayjs', 'invoke', 'fetch', `${compiled}; return { getActivities, getHistoricalSeconds };`)(dayjs, invoke, fetch)
+    const service = new Function('dayjs', 'invoke', 'fetch', `${compiled}; return { getActivities, getHistoricalSeconds, getEmploymentStatistics, getWorkSchedule };`)(dayjs, invoke, fetch)
     return { ...service, calls, cache, get writes() { return writes } }
 }
 
@@ -118,27 +122,53 @@ test('no historical fetch is needed when employment begins this month', async ()
     assert.equal(service.writes, 0)
 })
 
-test('count from overrides work start and has an independent cache', async () => {
-    const service = setup([json([entry(1)]), json([entry(2, 7200)])])
-    await service.getHistoricalSeconds(connection, now)
-    const configured = { ...connection, count_from: '2025-07-15' }
-    assert.equal(await service.getHistoricalSeconds(configured, now), 7200)
-    assert.equal(service.calls[1].searchParams.get('begin'), '2025-07-15T00:00:00')
-    assert.equal(service.cache.size, 2)
-    assert.equal(await service.getHistoricalSeconds(configured, now), 7200)
-})
-
-test('empty count from uses the original work start and cache', async () => {
+test('uses Kimai contract targets and caps cached bookings at the inclusive end date', async () => {
+    const contract = {
+        userId: 5, start: '2026-09-10', end: '2026-10-15', today: '2026-11-02',
+        monthTargetSeconds: 0, targetThroughTodaySeconds: 28800,
+    }
     const service = setup([json([entry(1)])])
-    await service.getHistoricalSeconds(connection, now)
-    assert.equal(await service.getHistoricalSeconds({ ...connection, count_from: '' }, now), 3600)
+    assert.equal(await service.getHistoricalSeconds(connection, now, false, contract), 3600)
+    assert.equal(service.calls[0].searchParams.get('begin'), '2026-09-10T00:00:00')
+    assert.equal(service.calls[0].searchParams.get('end'), '2026-10-15T23:59:59')
+    assert.equal(await service.getHistoricalSeconds(connection, now.add(1, 'month'), false, contract), 3600)
     assert.equal(service.calls.length, 1)
 })
 
-test('count from in the current month or future requires no historical fetch', async () => {
+test('uses the Kimai profile schedule without plugins and respects contract end', async () => {
+    const preferences = Object.entries({
+        work_start_day: '2024-06-10', work_last_day: '2024-06-11',
+        work_contract_type: 'day', work_monday: '28800', work_tuesday: '14400',
+    }).map(([name, value]) => ({ name, value }))
+    const service = setup([json({ Holiday: { datum: '2024-06-11', hinweis: '' } })], new Map(), 5, preferences)
+    const result = await service.getEmploymentStatistics(connection)
+    assert.equal(result.start, '2024-06-10')
+    assert.equal(result.end, '2024-06-11')
+    assert.equal(result.targetThroughTodaySeconds, 28800)
+    assert.equal(result.monthTargetSeconds, 0)
+    assert.equal(service.calls[0].searchParams.get('nur_land'), 'NATIONAL')
+})
+
+test('missing profile schedule omits targets until local values complete it', async () => {
     const service = setup([])
-    for (const count_from of ['2026-11-02', '2027-01-01']) {
-        assert.equal(await service.getHistoricalSeconds({ ...connection, count_from }, now), 0)
-    }
+    assert.equal(await service.getEmploymentStatistics(connection), null)
+    const result = await service.getEmploymentStatistics({
+        ...connection, state: 'NONE', week_hours: 40, work_days: ['Mo', 'Tu', 'We', 'Th', 'Fr'],
+    })
+    assert.equal(result.start, connection.work_start)
     assert.equal(service.calls.length, 0)
+})
+
+test('asks only for missing contract data and uses API hours with local workdays', async () => {
+    const preferences = [
+        { name: 'work_start_day', value: '2024-06-10' },
+        { name: 'work_contract_type', value: 'week' },
+        { name: 'hours_per_week', value: '144000' },
+    ]
+    const service = setup([], new Map(), 5, preferences)
+    const schedule = await service.getWorkSchedule({ ...connection, week_hours: 10, work_days: ['Mo', 'Tu', 'We', 'Th', 'Fr'] })
+    assert.equal(schedule.needsStart, false)
+    assert.equal(schedule.needsHours, false)
+    assert.equal(schedule.needsDays, true)
+    assert.deepEqual(schedule.dailySeconds, [0, 28800, 28800, 28800, 28800, 28800, 0])
 })
